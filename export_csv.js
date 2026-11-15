@@ -3,7 +3,7 @@ const path = require('path');
 
 const dataContent = fs.readFileSync(path.join(__dirname, 'data.js'), 'utf8');
 
-const fn = new Function(dataContent + '; return { INITIAL_ITEMS, INITIAL_WAREHOUSES, INITIAL_USERS, INITIAL_DOCUMENTS };');
+const fn = new Function(dataContent + '; return { INITIAL_ITEMS, INITIAL_WAREHOUSES, INITIAL_USERS, INITIAL_DOCUMENTS, INITIAL_GAME_COMBOS };');
 const res = fn();
 
 function toCsv(rows) {
@@ -20,6 +20,10 @@ function toCsv(rows) {
 const itemHeaders = ['Mã Đạo Cụ', 'Tên Đạo Cụ', 'Danh Mục', 'Mục Đích Sử Dụng', 'Kho Quản Lý', 'Vị Trí Kệ', 'Đơn Vị Tính', 'Tổng Tồn', 'Sẵn Sàng', 'Đang Đi Tour', 'Đang Hỏng', 'Đơn Giá (VNĐ)', 'URL Ảnh'];
 const itemRows = [itemHeaders];
 (res.INITIAL_ITEMS || []).forEach(it => {
+  const ready = Number(it.ready) || 0;
+  const inUse = Number(it.inUse) || 0;
+  const broken = Number(it.broken) || 0;
+  const total = Number(it.total) || (ready + inUse + broken);
   itemRows.push([
     it.id || '',
     it.name || '',
@@ -28,11 +32,11 @@ const itemRows = [itemHeaders];
     it.warehouseId || '',
     it.shelfLocation || '',
     it.unit || '',
-    it.total || 0,
-    it.ready || 0,
-    it.inUse || 0,
-    it.broken || 0,
-    it.price || 0,
+    total,
+    ready,
+    inUse,
+    broken,
+    it.price || it.invoiceCost || 0,
     it.image || ''
   ]);
 });
@@ -81,4 +85,19 @@ const whRows = [whHeaders];
 });
 fs.writeFileSync(path.join(__dirname, 'GoogleSheet_Mau_WAREHOUSES.csv'), '\uFEFF' + toCsv(whRows), 'utf8');
 
-console.log('Xuất thành công 4 file CSV mẫu Google Sheet!');
+// 5. COMBOS (Bộ Game Teambuilding & Toolsets)
+const comboHeaders = ['Mã Combo', 'Tên Bộ Game Combo', 'Loại', 'Danh Mục', 'Mô Tả', 'Số Món Con'];
+const comboRows = [comboHeaders];
+(res.INITIAL_GAME_COMBOS || []).forEach(c => {
+  comboRows.push([
+    c.id || '',
+    c.name || '',
+    c.type || 'GAME',
+    c.category || '',
+    c.description || '',
+    Array.isArray(c.items) ? c.items.length : 0
+  ]);
+});
+fs.writeFileSync(path.join(__dirname, 'GoogleSheet_Mau_COMBOS.csv'), '\uFEFF' + toCsv(comboRows), 'utf8');
+
+console.log('Xuất thành công 5 file CSV mẫu Google Sheet!');

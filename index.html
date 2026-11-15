@@ -62,11 +62,16 @@
       <!-- Quick Action Shortcuts & Status -->
       <div class="flex items-center gap-1.5 sm:gap-2">
         
-        <!-- Google Sheet Status Badge: Dịch sang trái -->
-        <button id="btn-gsheet-status" onclick="openGSheetModal()" class="flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition shadow-xs" title="Bấm để cấu hình đồng bộ Google Sheet">
-          <span id="gsheet-pulse" class="w-2.5 h-2.5 rounded-full bg-emerald-500 live-pulse"></span>
-          <span id="gsheet-text" class="hidden sm:inline">Google Sheet: Đã kết nối</span>
-        </button>
+        <!-- Google Sheet Status Badge & Quick Sync Button -->
+        <div class="flex items-center gap-1">
+          <button id="btn-gsheet-status" onclick="openGSheetModal()" class="flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition shadow-xs" title="Bấm để cấu hình đồng bộ Google Sheet">
+            <span id="gsheet-pulse" class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+            <span id="gsheet-text" class="hidden sm:inline">Google Sheet: Chưa kết nối</span>
+          </button>
+          <button id="btn-gsheet-quick-sync" type="button" onclick="handleQuickSync(event)" class="p-1.5 sm:p-2 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-600 transition shadow-xs" title="Đồng bộ ngay với Google Sheet (2 chiều)">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
 
         <!-- Quick Shortcut: Bản Đồ Kho (Cạnh icon kho) -->
         <button id="btn-header-warehouse-map" onclick="openWarehouseMap()" class="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50/80 hover:bg-sky-100 text-xs font-medium text-sky-800 transition shadow-xs" title="Xem sơ đồ bản đồ kho & vị trí giá kệ">
@@ -1615,41 +1620,110 @@
   <!-- 4. GOOGLE SHEETS SYNC MODAL -->
   <div id="modal-gsheet" class="fixed inset-0 z-50 hidden flex items-center justify-center p-3 sm:p-4 modal-overlay">
     <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" onclick="closeModal('modal-gsheet')"></div>
-    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto z-10 shadow-xl modal-content p-4 sm:p-6 space-y-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto z-10 shadow-xl modal-content p-4 sm:p-6 space-y-4">
       <div class="flex items-center justify-between pb-2 border-b border-slate-200">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
+          <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
             <i data-lucide="sheet" class="w-5 h-5"></i>
           </div>
           <div>
             <h3 class="text-base font-bold text-slate-900">Cấu Hình Kết Nối Google Sheet</h3>
-            <p class="text-xs text-slate-500">Đồng bộ dữ liệu thời gian thực 2 chiều</p>
+            <p class="text-xs text-slate-500">Đồng bộ dữ liệu thời gian thực 2 chiều giữa Web App & Google Sheet</p>
           </div>
         </div>
         <button onclick="closeModal('modal-gsheet')" class="p-1 text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
 
-      <div class="space-y-3 text-xs">
+      <div class="space-y-3.5 text-xs">
+        <!-- Target Sheet Information -->
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-700">File Google Sheet đích:</span>
+            <a href="https://docs.google.com/spreadsheets/d/1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0/edit" target="_blank" rel="noopener noreferrer" class="text-emerald-600 hover:text-emerald-700 font-bold underline flex items-center gap-1">
+              <span>Mở Google Sheet</span>
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            </a>
+          </div>
+          <div class="text-[11px] text-slate-500 break-all">ID: <code class="bg-slate-200 px-1 py-0.5 rounded text-slate-800 font-mono">1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0</code></div>
+          <div id="gsheet-sync-info" class="text-[11px] text-slate-600 pt-1.5 border-t border-slate-200 flex items-center justify-between">
+            <span>Trạng thái: <strong id="gsheet-modal-status-text" class="text-slate-700">Chưa kết nối</strong></span>
+            <span>Đồng bộ lần cuối: <strong id="gsheet-modal-last-sync" class="text-slate-700">Chưa có</strong></span>
+          </div>
+        </div>
+
         <div>
-          <label class="block font-semibold text-slate-700 mb-1">Google Apps Script Web App URL:</label>
-          <input type="text" id="gsheet-webhook-url" placeholder="https://script.google.com/macros/s/..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-1 focus:ring-emerald-500 focus:outline-none">
+          <label class="block font-semibold text-slate-700 mb-1">Google Apps Script Web App URL (<code class="text-emerald-700 font-mono">/exec</code>):</label>
+          <input type="text" id="gsheet-webhook-url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" class="w-full p-2.5 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none text-xs font-mono">
+          <p class="text-[11px] text-slate-500 mt-1">Lưu ý: Link này lấy từ nút <strong>Deploy (Triển khai)</strong> -> <strong>New deployment (Ứng dụng web)</strong> trên Google Apps Script, phải chọn quyền <em>"Anyone (Bất kỳ ai)"</em>.</p>
         </div>
 
-        <div class="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-800 space-y-1">
-          <div class="font-bold">Mã Google Apps Script sẵn có:</div>
-          <p class="text-[11px]">Chỉ cần dán mã script vào Extensions -> Apps Script của Sheet là xong.</p>
-          <button type="button" onclick="copyAppsScriptCode()" class="mt-1 px-3 py-1 bg-emerald-600 text-white rounded text-xs font-semibold hover:bg-emerald-700 transition">
-            Sao chép mã Apps Script
-          </button>
+        <!-- 2-Way Manual Sync Actions -->
+        <div class="p-3 bg-emerald-50/60 rounded-xl border border-emerald-200 space-y-2">
+          <div class="font-bold text-emerald-900 flex items-center justify-between">
+            <span>Thao tác đồng bộ dữ liệu:</span>
+            <span class="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-normal">Realtime 2-way</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="pullFromGSheet(false)" class="flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg font-bold hover:bg-emerald-100/70 transition shadow-xs">
+              <i data-lucide="cloud-download" class="w-4 h-4 text-emerald-600"></i>
+              <span>Tải từ Sheet về máy (Pull)</span>
+            </button>
+            <button type="button" onclick="pushToGSheet(false)" class="flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg font-bold hover:bg-emerald-100/70 transition shadow-xs">
+              <i data-lucide="cloud-upload" class="w-4 h-4 text-emerald-600"></i>
+              <span>Đẩy từ máy lên Sheet (Push)</span>
+            </button>
+          </div>
         </div>
 
-        <div class="flex items-center justify-between pt-2">
-          <button type="button" onclick="testGSheetConnection()" class="px-3 py-2 border border-slate-300 rounded-lg font-semibold hover:bg-slate-50 transition">
-            Kiểm tra kết nối
+        <!-- Offline Backup & Restore (Phòng hộ siêu an toàn 100% không mất dữ liệu) -->
+        <div class="p-3 bg-amber-50/80 rounded-xl border border-amber-200 space-y-2">
+          <div class="font-bold text-amber-900 flex items-center justify-between">
+            <span class="flex items-center gap-1.5">
+              <i data-lucide="shield-check" class="w-4 h-4 text-amber-600"></i>
+              <span>Sao Lưu & Phục Hồi File Dự Phòng (Không lo mất dữ liệu)</span>
+            </span>
+            <span class="text-[10px] bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full font-semibold">An toàn 100%</span>
+          </div>
+          <p class="text-[11px] text-amber-800">Xuất toàn bộ dữ liệu đang có trên điện thoại/máy tính này thành 1 file .JSON lưu trữ. Có thể gửi Zalo/Drive hoặc nạp sang máy khác bất kỳ lúc nào.</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="exportBackupJson()" class="flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-amber-300 text-amber-900 rounded-lg font-bold hover:bg-amber-100 transition shadow-xs">
+              <i data-lucide="download" class="w-4 h-4 text-amber-600"></i>
+              <span>Xuất File Sao Lưu (.JSON)</span>
+            </button>
+            <label class="flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-amber-300 text-amber-900 rounded-lg font-bold hover:bg-amber-100 transition shadow-xs cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4 text-amber-600"></i>
+              <span>Khôi Phục từ File (.JSON)</span>
+              <input type="file" accept=".json" onchange="importBackupJson(event)" class="hidden">
+            </label>
+          </div>
+        </div>
+
+        <!-- Copy Script Helper -->
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800">Mã Google Apps Script nâng cao:</span>
+            <button type="button" onclick="copyAppsScriptCode()" class="px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-semibold hover:bg-emerald-700 transition flex items-center gap-1 shadow-xs">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              <span>Sao chép mã Apps Script</span>
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-600">Mã này có trong file <code class="bg-slate-200 px-1 py-0.5 rounded text-slate-800 font-mono">apps script.txt</code> trong thư mục dự án. Dán vào <em>Tiện ích mở rộng -> Apps Script</em> của Sheet để kích hoạt đầy đủ 6 bảng dữ liệu.</p>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-200">
+          <button type="button" onclick="testGSheetConnection()" class="px-3.5 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700 hover:bg-slate-50 transition flex items-center gap-1.5">
+            <i data-lucide="activity" class="w-4 h-4 text-slate-500"></i>
+            <span>Kiểm tra kết nối</span>
           </button>
-          <button type="button" onclick="saveGSheetConfig()" class="px-4 py-2 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700 transition">
-            Lưu Cấu Hình
-          </button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="closeModal('modal-gsheet')" class="px-3.5 py-2 border border-slate-300 text-slate-600 rounded-lg font-medium hover:bg-slate-50 transition">
+              Đóng
+            </button>
+            <button type="button" onclick="saveGSheetConfig()" class="px-4 py-2 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700 transition shadow-sm flex items-center gap-1.5">
+              <i data-lucide="save" class="w-4 h-4"></i>
+              <span>Lưu Cấu Hình</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

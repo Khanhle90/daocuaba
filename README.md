@@ -55,28 +55,62 @@ Nếu bạn muốn cầm điện thoại iPhone quét mở trang web để test 
 
 ---
 
+## 📊 Hướng Dẫn Kích Hoạt Đồng Bộ Google Sheet Thời Gian Thực (2 Chiều)
+
+Hệ thống đã hỗ trợ đồng bộ dữ liệu trực tiếp 2 chiều giữa **Điện thoại ↔ Máy tính ↔ Google Sheet** (`1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0`) thông qua Google Apps Script Web App.
+
+### Bước 1: Dán mã Google Apps Script vào Google Sheet
+1. Mở trang tính Google Sheet của bạn:
+   👉 **[Google Sheet Quản Lý Đạo Cụ ABA](https://docs.google.com/spreadsheets/d/1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0/edit)**
+2. Trên thanh menu trên cùng của Google Sheet, chọn:
+   **Tiện ích mở rộng (Extensions)** ➔ **Apps Script**.
+3. Xóa toàn bộ nội dung cũ trong cửa sổ code, mở file `apps script.txt` trong thư mục dự án (hoặc bấm nút *Sao chép mã Apps Script* trên Web), copy toàn bộ và dán vào.
+4. *(Tùy chọn)*: Bạn có thể chọn hàm `initSpreadsheet` trên thanh công cụ và bấm nút **Chạy (Run)** một lần để script tự động tạo và định dạng sẵn 7 trang tính chuẩn (`ITEMS`, `DOCUMENTS`, `WAREHOUSES`, `TOURS`, `USERS`, `COMBOS`, `LOGS`).
+
+### Bước 2: Triển khai Web App (Lấy Webhook URL)
+1. Ở góc trên bên phải màn hình Apps Script, bấm nút **Triển khai (Deploy)** ➔ Chọn **Tùy chọn triển khai mới (New deployment)**.
+2. Bấm vào biểu tượng bánh răng ⚙️ bên cạnh chữ *Chọn loại*, chọn **Ứng dụng web (Web app)**.
+3. Điền các thông tin:
+   - **Mô tả (Description)**: `ABA Realtime Sync Engine`
+   - **Thực thi dưới dạng (Execute as)**: `Tôi (Tài khoản Google của bạn)`
+   - **Ai có quyền truy cập (Who has access)**: **`Bất kỳ ai (Anyone)`** *(Bắt buộc chọn Anyone để điện thoại và máy tính của các nhân sự khác có thể đồng bộ mà không bị chặn quyền)*.
+4. Bấm **Triển khai (Deploy)**. Nếu Google yêu cầu cấp quyền truy cập, chọn *Ủy quyền truy cập* ➔ Chọn tài khoản của bạn ➔ Chọn *Nâng cao (Advanced)* ➔ Bấm *Đi tới dự án (không an toàn)* ➔ Bấm *Cho phép*.
+5. Google sẽ cấp cho bạn một đường link **URL ứng dụng web** có đuôi `/exec` (Ví dụ: `https://script.google.com/macros/s/AKfycb.../exec`). Hãy copy link này.
+
+### Bước 3: Dán link vào Web App
+1. Mở trang web ABA Inventory trên máy tính hoặc điện thoại.
+2. Bấm vào nút **Google Sheet** trên thanh tiêu đề (Header).
+3. Dán đường link Web App vừa copy vào ô **Google Apps Script Web App URL**.
+4. Bấm **Kiểm tra kết nối** (hệ thống sẽ báo đèn xanh thành công).
+5. Bấm **Đẩy từ máy lên Sheet (Push)** để đưa toàn bộ đạo cụ, combo và phiếu hiện tại lên Sheet lần đầu tiên.
+6. Bấm **Lưu Cấu Hình**.
+*(Từ thời điểm này, bất cứ khi nào bạn thao tác xuất/nhập/sửa chữa trên điện thoại hay máy tính, hệ thống sẽ tự động lưu lên Google Sheet trong vòng 2 giây; đồng thời khi mở web trên bất kỳ máy nào, dữ liệu mới nhất trên Sheet sẽ tự động được tải về!)*
+
+---
+
 ## 🌐 Hướng Dẫn Đẩy Lên GitHub Pages (Miễn Phí 100%)
 
 Cấu trúc mã nguồn đã được thiết kế sẵn theo chuẩn **Static Web App (SPA)**, bạn có thể triển khai lên **GitHub Pages** trong 2 phút:
 
 1. Đăng nhập vào tài khoản của bạn trên [GitHub.com](https://github.com/).
 2. Bấm nút **New repository** (Tạo kho lưu trữ mới):
-   - Đặt tên Repository (Ví dụ: `aba-inventory`).
+   - Đặt tên Repository (Ví dụ: `aba-inventory` hoặc `daocuaba`).
    - Chọn chế độ **Public**.
    - Bấm **Create repository**.
-3. Tải toàn bộ các file trong thư mục `D:\Antigravity` lên GitHub:
+3. Tải toàn bộ các file trong thư mục dự án lên GitHub:
    - `index.html` (Bắt buộc nằm ở thư mục gốc)
    - `styles.css`
    - `data.js`
    - `app.js`
+   - `logo.png`
    *(Bạn có thể kéo thả trực tiếp các file này vào giao diện GitHub trên trình duyệt qua nút "uploading an existing file")*.
 4. Bật GitHub Pages:
    - Vào mục **Settings** của repository -> Chọn menu **Pages** ở cột bên trái.
    - Tại mục **Build and deployment** -> **Branch**, chọn nhánh `main` (hoặc `master`) và thư mục `/ (root)`.
    - Bấm nút **Save**.
-5. Đợi khoảng 1 phút, GitHub sẽ cung cấp cho bạn một đường link trang web trực tiếp, ví dụ:
+5. Đợi khoảng 1-2 phút, GitHub sẽ cung cấp cho bạn một đường link trang web trực tiếp, ví dụ:
    `https://<ten-tai-khoan>.github.io/aba-inventory/`
-   Bạn có thể gửi link này cho toàn bộ nhân sự công ty truy cập bằng điện thoại hoặc máy tính bất kỳ lúc nào!
+   Bạn có thể gửi link này cho toàn bộ nhân sự công ty truy cập bằng điện thoại iPhone, Android hoặc máy tính bất kỳ lúc nào!
 
 ---
 

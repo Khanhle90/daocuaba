@@ -65,8 +65,8 @@ let state = {
   fieldTransfers: [],
   gsheetConfig: {
     url: "",
-    isConnected: true,
-    lastSync: new Date().toISOString()
+    isConnected: false,
+    lastSync: null
   },
   activeTab: 1,
   activeCameraTargetId: null,
@@ -164,10 +164,16 @@ function initState() {
   });
 
   state.gsheetConfig = loadFromStorage(STORAGE_KEYS.GSHEET_CONFIG, {
-    url: "https://script.google.com/macros/s/AKfycbz_aba_mock/exec",
-    isConnected: true,
-    lastSync: new Date().toISOString()
+    url: "",
+    isConnected: false,
+    lastSync: null
   });
+
+  // Xóa bỏ link mock cũ nếu có trong localStorage
+  if (state.gsheetConfig && state.gsheetConfig.url && state.gsheetConfig.url.includes("aba_mock")) {
+    state.gsheetConfig.url = "";
+    state.gsheetConfig.isConnected = false;
+  }
 
   // Sanitize: "Chuẩn bị" slips should never have keeper approval or pending approval notifications
   if (Array.isArray(state.documents)) {
@@ -189,22 +195,54 @@ function initState() {
 
   // Initialize Tab 3 Direct Rows with 5 default blank rows (Image 3)
   initTab3DirectRows();
+
+  // Tự động kéo dữ liệu mới nhất từ Google Sheet khi mở Web App nếu đã có cấu hình URL
+  if (state.gsheetConfig && state.gsheetConfig.url && state.gsheetConfig.url.startsWith("https://script.google.com/macros/s/")) {
+    setTimeout(() => {
+      pullFromGSheet(true);
+    }, 1200);
+  }
 }
 
-function saveState() {
-  localStorage.setItem(STORAGE_KEYS.WAREHOUSES, JSON.stringify(state.warehouses));
-  localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(state.users));
-  localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(state.currentUser));
-  localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(state.items));
-  localStorage.setItem(STORAGE_KEYS.COMBOS, JSON.stringify(state.combos));
-  localStorage.setItem(STORAGE_KEYS.TOURS, JSON.stringify(state.tours));
-  localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(state.documents));
-  localStorage.setItem(STORAGE_KEYS.REPAIR_ORDERS, JSON.stringify(state.repairOrders));
-  localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(state.notifications));
-  localStorage.setItem(STORAGE_KEYS.FIELD_TRANSFERS, JSON.stringify(state.fieldTransfers));
-  localStorage.setItem(STORAGE_KEYS.PREP_SLIPS, JSON.stringify(state.prepSlips || []));
-  localStorage.setItem(STORAGE_KEYS.POST_CHECK_SLIPS, JSON.stringify(state.postCheckSlips || []));
-  localStorage.setItem(STORAGE_KEYS.GSHEET_CONFIG, JSON.stringify(state.gsheetConfig));
+let isGSheetSyncing = false;
+let gsheetSyncTimer = null;
+
+function scheduleGSheetSync(delayMs = 2500) {
+  const url = state.gsheetConfig?.url?.trim();
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) return;
+  if (url.includes("aba_mock")) return;
+
+  if (gsheetSyncTimer) clearTimeout(gsheetSyncTimer);
+  gsheetSyncTimer = setTimeout(() => {
+    pushToGSheet(true);
+  }, delayMs);
+}
+
+function saveState(skipCloudSync = false) {
+  saveStateLocalOnly();
+  if (!skipCloudSync) {
+    scheduleGSheetSync();
+  }
+}
+
+function saveStateLocalOnly() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.WAREHOUSES, JSON.stringify(state.warehouses));
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(state.users));
+    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(state.currentUser));
+    localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(state.items));
+    localStorage.setItem(STORAGE_KEYS.COMBOS, JSON.stringify(state.combos));
+    localStorage.setItem(STORAGE_KEYS.TOURS, JSON.stringify(state.tours));
+    localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(state.documents));
+    localStorage.setItem(STORAGE_KEYS.REPAIR_ORDERS, JSON.stringify(state.repairOrders));
+    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(state.notifications));
+    localStorage.setItem(STORAGE_KEYS.FIELD_TRANSFERS, JSON.stringify(state.fieldTransfers));
+    localStorage.setItem(STORAGE_KEYS.PREP_SLIPS, JSON.stringify(state.prepSlips || []));
+    localStorage.setItem(STORAGE_KEYS.POST_CHECK_SLIPS, JSON.stringify(state.postCheckSlips || []));
+    localStorage.setItem(STORAGE_KEYS.GSHEET_CONFIG, JSON.stringify(state.gsheetConfig));
+  } catch (err) {
+    console.warn("Lỗi lưu localStorage:", err);
+  }
 }
 
 function loadFromStorage(key, defaultValue) {
@@ -266,14 +304,53 @@ function renderUserInfo() {
 function renderGSheetStatus() {
   const pulseEl = document.getElementById("gsheet-pulse");
   const textEl = document.getElementById("gsheet-text");
+  const syncBtn = document.getElementById("btn-gsheet-quick-sync");
+  const modalStatus = document.getElementById("gsheet-modal-status-text");
+  const modalLastSync = document.getElementById("gsheet-modal-last-sync");
+
+  const lastSyncStr = state.gsheetConfig && state.gsheetConfig.lastSync
+    ? new Date(state.gsheetConfig.lastSync).toLocaleTimeString("vi-VN", { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : "Chưa có";
+
+  if (modalLastSync) modalLastSync.textContent = lastSyncStr;
+
   if (!pulseEl || !textEl) return;
 
-  if (state.gsheetConfig.isConnected) {
+  if (typeof isGSheetSyncing !== "undefined" && isGSheetSyncing) {
+    pulseEl.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+    textEl.textContent = "Google Sheet: Đang đồng bộ...";
+    if (syncBtn) syncBtn.classList.add("animate-spin", "text-emerald-600");
+    if (modalStatus) {
+      modalStatus.className = "text-amber-600 font-bold";
+      modalStatus.textContent = "Đang đồng bộ...";
+    }
+  } else if (state.gsheetConfig && state.gsheetConfig.url && state.gsheetConfig.isConnected) {
     pulseEl.className = "w-2.5 h-2.5 rounded-full bg-emerald-500 live-pulse";
-    textEl.textContent = "Google Sheet: Đã kết nối";
-  } else {
+    const shortTime = state.gsheetConfig.lastSync
+      ? new Date(state.gsheetConfig.lastSync).toLocaleTimeString("vi-VN", { hour: '2-digit', minute: '2-digit' })
+      : "";
+    textEl.textContent = `Google Sheet: Đã kết nối${shortTime ? ` (${shortTime})` : ""}`;
+    if (syncBtn) syncBtn.classList.remove("animate-spin", "text-emerald-600");
+    if (modalStatus) {
+      modalStatus.className = "text-emerald-600 font-bold";
+      modalStatus.textContent = "Đã kết nối trực tiếp (Realtime)";
+    }
+  } else if (state.gsheetConfig && state.gsheetConfig.url && !state.gsheetConfig.isConnected) {
     pulseEl.className = "w-2.5 h-2.5 rounded-full bg-rose-500";
     textEl.textContent = "Google Sheet: Mất kết nối";
+    if (syncBtn) syncBtn.classList.remove("animate-spin", "text-emerald-600");
+    if (modalStatus) {
+      modalStatus.className = "text-rose-600 font-bold";
+      modalStatus.textContent = "Mất kết nối hoặc sai Webhook URL";
+    }
+  } else {
+    pulseEl.className = "w-2.5 h-2.5 rounded-full bg-slate-300";
+    textEl.textContent = "Google Sheet: Chưa kết nối";
+    if (syncBtn) syncBtn.classList.remove("animate-spin", "text-emerald-600");
+    if (modalStatus) {
+      modalStatus.className = "text-slate-500 font-semibold";
+      modalStatus.textContent = "Chưa kết nối (Lưu cục bộ)";
+    }
   }
 }
 
@@ -8126,43 +8203,708 @@ function openGSheetModal() {
   if (urlInput) urlInput.value = state.gsheetConfig.url || "";
   const modal = document.getElementById("modal-gsheet");
   if (modal) modal.classList.remove("hidden");
+  renderGSheetStatus();
   if (window.lucide) lucide.createIcons();
 }
 
-function saveGSheetConfig() {
-  const url = document.getElementById("gsheet-webhook-url")?.value.trim();
+async function saveGSheetConfig() {
+  const urlInput = document.getElementById("gsheet-webhook-url");
+  const url = urlInput ? urlInput.value.trim() : "";
   state.gsheetConfig.url = url;
   state.gsheetConfig.isConnected = !!url;
-  saveState();
+  saveStateLocalOnly();
   renderGSheetStatus();
   closeModal("modal-gsheet");
-  showToast("Đã lưu cấu hình kết nối Google Sheet!", "success");
+  showToast("Đã lưu cấu hình Google Sheet! Bạn có thể bấm 'Đẩy từ máy lên Sheet (Push)' để lưu dữ liệu lên đám mây.", "success");
 }
 
-function testGSheetConnection() {
+function exportBackupJson() {
+  try {
+    const backupData = {
+      version: "ABA_BACKUP_V1",
+      exportedAt: new Date().toISOString(),
+      items: state.items || [],
+      documents: state.documents || [],
+      tours: state.tours || [],
+      combos: state.combos || [],
+      warehouses: state.warehouses || [],
+      users: state.users || [],
+      prepSlips: state.prepSlips || [],
+      fieldTransfers: state.fieldTransfers || [],
+      repairOrders: state.repairOrders || [],
+      notifications: state.notifications || []
+    };
+
+    const jsonStr = JSON.stringify(backupData, null, 2);
+    const blob = new Blob([jsonStr], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const dateStr = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
+    a.href = url;
+    a.download = `ABA_Data_Backup_${dateStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast("🟢 Đã tải về file sao lưu dữ liệu toàn diện!", "success");
+  } catch (err) {
+    showToast(`Lỗi sao lưu: ${err.message}`, "error");
+  }
+}
+
+function importBackupJson(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (!parsed || (!parsed.items && !parsed.documents)) {
+        throw new Error("File sao lưu không hợp lệ");
+      }
+
+      if (Array.isArray(parsed.items)) state.items = parsed.items;
+      if (Array.isArray(parsed.documents)) state.documents = parsed.documents;
+      if (Array.isArray(parsed.tours)) state.tours = parsed.tours;
+      if (Array.isArray(parsed.combos)) { state.combos = parsed.combos; state.gameCombos = parsed.combos; }
+      if (Array.isArray(parsed.warehouses)) state.warehouses = parsed.warehouses;
+      if (Array.isArray(parsed.users)) state.users = parsed.users;
+      if (Array.isArray(parsed.prepSlips)) state.prepSlips = parsed.prepSlips;
+      if (Array.isArray(parsed.fieldTransfers)) state.fieldTransfers = parsed.fieldTransfers;
+      if (Array.isArray(parsed.repairOrders)) state.repairOrders = parsed.repairOrders;
+
+      saveStateLocalOnly();
+      renderApp();
+      closeModal("modal-gsheet");
+      showToast("🟢 Đã khôi phục dữ liệu từ file sao lưu thành công!", "success");
+    } catch (err) {
+      showToast(`Lỗi đọc file sao lưu: ${err.message}`, "error");
+    }
+  };
+  reader.readAsText(file);
+}
+
+async function testGSheetConnection() {
+  const urlInput = document.getElementById("gsheet-webhook-url");
+  const url = urlInput ? urlInput.value.trim() : state.gsheetConfig.url;
+
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
+    showToast("URL không hợp lệ! Vui lòng nhập link Apps Script có dạng https://script.google.com/macros/s/.../exec", "error");
+    return;
+  }
+
   showToast("Đang kiểm tra kết nối với Google Sheet API...", "info");
-  setTimeout(() => {
-    state.gsheetConfig.isConnected = true;
+  try {
+    const fetchUrl = url + (url.includes("?") ? "&" : "?") + "action=ping&t=" + Date.now();
+    const res = await fetch(fetchUrl, {
+      method: "GET",
+      redirect: "follow"
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.status === "success") {
+      state.gsheetConfig.url = url;
+      state.gsheetConfig.isConnected = true;
+      state.gsheetConfig.lastSync = new Date().toISOString();
+      saveStateLocalOnly();
+      renderGSheetStatus();
+      showToast("🟢 Kết nối Google Sheet thành công! Web App và Apps Script đã sẵn sàng đồng bộ.", "success");
+    } else {
+      throw new Error(data.message || "Phản hồi không hợp lệ");
+    }
+  } catch (err) {
+    showToast(`Kiểm tra kết nối thất bại: ${err.message}. Hãy chắc chắn bạn đã chọn quyền 'Anyone' khi Deploy Web App.`, "error");
+  }
+}
+
+async function pullFromGSheet(isSilent = false) {
+  const url = state.gsheetConfig?.url?.trim();
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
+    if (!isSilent) showToast("Vui lòng cấu hình Web App URL của Google Apps Script trước!", "warning");
+    return false;
+  }
+
+  isGSheetSyncing = true;
+  renderGSheetStatus();
+  if (!isSilent) showToast("Đang tải dữ liệu mới nhất từ Google Sheet...", "info");
+
+  try {
+    const fetchUrl = url + (url.includes("?") ? "&" : "?") + "action=getAll&t=" + Date.now();
+    const response = await fetch(fetchUrl, {
+      method: "GET",
+      redirect: "follow"
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const res = await response.json();
+    if (res.status === "success" && res.data) {
+      let updated = false;
+
+      if (Array.isArray(res.data.items) && res.data.items.length > 0) {
+        state.items = res.data.items;
+        updated = true;
+      }
+      if (Array.isArray(res.data.documents) && res.data.documents.length > 0) {
+        state.documents = res.data.documents;
+        updated = true;
+      }
+      if (Array.isArray(res.data.warehouses) && res.data.warehouses.length > 0) {
+        state.warehouses = res.data.warehouses;
+        updated = true;
+      }
+      if (Array.isArray(res.data.tours) && res.data.tours.length > 0) {
+        state.tours = res.data.tours;
+        updated = true;
+      }
+      if (Array.isArray(res.data.users) && res.data.users.length > 0) {
+        state.users = res.data.users;
+        updated = true;
+      }
+      if (Array.isArray(res.data.combos) && res.data.combos.length > 0) {
+        state.combos = res.data.combos;
+        state.gameCombos = state.combos;
+        updated = true;
+      }
+
+      state.gsheetConfig.isConnected = true;
+      state.gsheetConfig.lastSync = new Date().toISOString();
+      saveStateLocalOnly();
+
+      if (updated) {
+        renderApp();
+      } else {
+        renderGSheetStatus();
+      }
+
+      if (!isSilent) showToast("🟢 Đã tải và cập nhật dữ liệu từ Google Sheet thành công!", "success");
+      return true;
+    } else {
+      throw new Error(res.message || "Dữ liệu trả về không hợp lệ");
+    }
+  } catch (err) {
+    console.warn("Pull từ Google Sheet thất bại:", err);
+    state.gsheetConfig.isConnected = false;
     renderGSheetStatus();
-    showToast("🟢 Kết nối Google Sheet thành công! Dữ liệu đã đồng bộ thời gian thực.", "success");
-  }, 800);
+    if (!isSilent) showToast(`Không thể kết nối Google Sheet: ${err.message}`, "error");
+    return false;
+  } finally {
+    isGSheetSyncing = false;
+    renderGSheetStatus();
+  }
+}
+
+async function pushToGSheet(isSilent = false) {
+  const url = state.gsheetConfig?.url?.trim();
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
+    if (!isSilent) showToast("Vui lòng cấu hình Web App URL của Google Apps Script trước!", "warning");
+    return false;
+  }
+
+  isGSheetSyncing = true;
+  renderGSheetStatus();
+  if (!isSilent) showToast("Đang đồng bộ dữ liệu lên Google Sheet...", "info");
+
+  try {
+    const payload = {
+      action: "SYNC_ALL",
+      timestamp: new Date().toISOString(),
+      items: state.items || [],
+      documents: state.documents || [],
+      warehouses: state.warehouses || [],
+      tours: state.tours || [],
+      users: state.users || [],
+      combos: state.combos || []
+    };
+
+    const response = await fetch(url, {
+      method: "POST",
+      mode: "cors",
+      redirect: "follow",
+      headers: {
+        "Content-Type": "text/plain;charset=utf-8"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const res = await response.json();
+    if (res.status === "success") {
+      state.gsheetConfig.isConnected = true;
+      state.gsheetConfig.lastSync = new Date().toISOString();
+      saveStateLocalOnly();
+      renderGSheetStatus();
+      if (!isSilent) showToast("🟢 Đã đồng bộ toàn bộ dữ liệu lên Google Sheet thành công!", "success");
+      return true;
+    } else {
+      throw new Error(res.message || "Lỗi ghi dữ liệu trên Sheet");
+    }
+  } catch (err) {
+    console.warn("Push lên Google Sheet thất bại:", err);
+    state.gsheetConfig.isConnected = false;
+    renderGSheetStatus();
+    if (!isSilent) showToast(`Lỗi đẩy dữ liệu lên Google Sheet: ${err.message}`, "error");
+    return false;
+  } finally {
+    isGSheetSyncing = false;
+    renderGSheetStatus();
+  }
+}
+
+async function handleQuickSync(e) {
+  if (e) e.stopPropagation();
+  const url = state.gsheetConfig?.url?.trim();
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
+    openGSheetModal();
+    showToast("Vui lòng cấu hình Web App URL của Google Apps Script trước!", "info");
+    return;
+  }
+
+  const ok = await pullFromGSheet(false);
+  if (ok) {
+    showToast("🟢 Dữ liệu đồng bộ thành công thời gian thực!", "success");
+  }
 }
 
 function copyAppsScriptCode() {
-  const code = `// Google Apps Script for ABA Inventory & Event Operations System
+  const code = `/**
+ * =========================================================================
+ * GOOGLE APPS SCRIPT CHO HỆ THỐNG QUẢN LÝ ĐẠO CỤ & KHO BÃI ABA
+ * Bảng tính đích: Quản lý đạo cụ Final
+ * ID Bảng tính: 1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0
+ * Đồng bộ dữ liệu thời gian thực 2 chiều (Web App <-> Google Sheets)
+ * =========================================================================
+ */
+
+var SPREADSHEET_ID = "1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0";
+
+function getSpreadsheet() {
+  try {
+    if (SPREADSHEET_ID && SPREADSHEET_ID.trim() !== "") {
+      return SpreadsheetApp.openById(SPREADSHEET_ID);
+    }
+    return SpreadsheetApp.getActiveSpreadsheet();
+  } catch(e) {
+    return SpreadsheetApp.getActiveSpreadsheet();
+  }
+}
+
+function initSpreadsheet() {
+  var ss = getSpreadsheet();
+  getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+  getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+  getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+  getOrCreateSheet(ss, "TOURS", getToursHeaders());
+  getOrCreateSheet(ss, "USERS", getUsersHeaders());
+  getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+  getOrCreateSheet(ss, "LOGS", ["Thời Gian", "Hành Động", "Mã Phiếu / Đối Tượng", "Chi Tiết"]);
+  Logger.log("Đã khởi tạo thành công 7 trang tính chuẩn của ABA Inventory!");
+}
+
+function doGet(e) {
+  try {
+    var ss = getSpreadsheet();
+    var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "getAll";
+
+    if (action === "ping") {
+      return responseJson({
+        status: "success",
+        message: "Kết nối Google Apps Script thành công!",
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    var itemsSheet = getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+    var docsSheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+    var whSheet = getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+    var toursSheet = getOrCreateSheet(ss, "TOURS", getToursHeaders());
+    var usersSheet = getOrCreateSheet(ss, "USERS", getUsersHeaders());
+    var combosSheet = getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+
+    return responseJson({
+      status: "success",
+      timestamp: new Date().toISOString(),
+      data: {
+        items: getSheetDataAsJson(itemsSheet),
+        documents: getSheetDataAsJson(docsSheet),
+        warehouses: getSheetDataAsJson(whSheet),
+        tours: getSheetDataAsJson(toursSheet),
+        users: getSheetDataAsJson(usersSheet),
+        combos: getSheetDataAsJson(combosSheet)
+      }
+    });
+  } catch(err) {
+    return responseJson({ status: "error", message: err.toString() });
+  }
+}
+
 function doPost(e) {
   try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return responseJson({ status: "error", message: "Không có dữ liệu gửi lên" });
+    }
+
     var data = JSON.parse(e.postData.contents);
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("INVENTORY") || SpreadsheetApp.getActiveSpreadsheet().insertSheet("INVENTORY");
-    sheet.appendRow([new Date(), data.action, data.code, JSON.stringify(data.payload)]);
-    return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
+    var ss = getSpreadsheet();
+    var action = data.action || "SYNC_ALL";
+
+    if (action === "SYNC_ALL" || action === "SAVE_ALL") {
+      if (data.items && Array.isArray(data.items)) syncItemsToSheet(ss, data.items);
+      if (data.documents && Array.isArray(data.documents)) syncDocumentsToSheet(ss, data.documents);
+      if (data.warehouses && Array.isArray(data.warehouses)) syncWarehousesToSheet(ss, data.warehouses);
+      if (data.tours && Array.isArray(data.tours)) syncToursToSheet(ss, data.tours);
+      if (data.users && Array.isArray(data.users)) syncUsersToSheet(ss, data.users);
+      if (data.combos && Array.isArray(data.combos)) syncCombosToSheet(ss, data.combos);
+
+      return responseJson({
+        status: "success",
+        message: "Đã đồng bộ thành công toàn bộ dữ liệu lên Google Sheets!",
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === "ADD_DOC" || data.sheet === "DOCUMENTS" || data.payload) {
+      var d = data.payload || data.document;
+      if (d && (d.code || d.id)) {
+        var docSheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+        var itemsCount = d.itemsCount || (Array.isArray(d.items) ? d.items.length : 0);
+        docSheet.appendRow([
+          d.code || d.id || "",
+          d.type || "",
+          d.createdAt || new Date().toLocaleString("vi-VN"),
+          d.creator || "",
+          d.warehouseName || "",
+          d.tourName || "",
+          itemsCount,
+          d.status || "Hoàn thành",
+          d.keeperApproved ? "Đã duyệt" : "Chờ duyệt",
+          d.note || "",
+          JSON.stringify(d)
+        ]);
+      }
+    }
+
+    if (data.items && Array.isArray(data.items)) syncItemsToSheet(ss, data.items);
+    if (data.warehouses && Array.isArray(data.warehouses)) syncWarehousesToSheet(ss, data.warehouses);
+    if (data.tours && Array.isArray(data.tours)) syncToursToSheet(ss, data.tours);
+    if (data.users && Array.isArray(data.users)) syncUsersToSheet(ss, data.users);
+    if (data.combos && Array.isArray(data.combos)) syncCombosToSheet(ss, data.combos);
+
+    return responseJson({
+      status: "success",
+      message: "Đã đồng bộ thành công lên Google Sheets thời gian thực!",
+      timestamp: new Date().toISOString()
+    });
   } catch(err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() })).setMimeType(ContentService.MimeType.JSON);
+    return responseJson({ status: "error", message: err.toString() });
   }
-}`;
-  navigator.clipboard.writeText(code).then(() => {
-    alert("Đã sao chép mã Google Apps Script vào bộ nhớ tạm!");
+}
+
+function syncItemsToSheet(ss, items) {
+  var sheet = getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+  var headers = getItemsHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = items.map(function(it) {
+    var shelfStr = Array.isArray(it.shelves) 
+      ? it.shelves.map(function(s) { return s.shelf + (s.tier ? (" - Tầng " + s.tier) : "") + ": " + (s.qty || 0); }).join("; ")
+      : (it.shelfLocation || "");
+    var ready = Number(it.ready) || 0;
+    var inUse = Number(it.inUse) || 0;
+    var broken = Number(it.broken) || 0;
+    var total = Number(it.total) || (ready + inUse + broken);
+
+    return [
+      it.code || it.id || "",
+      it.name || "",
+      it.category || "",
+      it.purpose || "",
+      it.warehouseName || it.warehouseId || "",
+      shelfStr,
+      it.unit || "",
+      total,
+      ready,
+      inUse,
+      broken,
+      Number(it.price || it.invoiceCost) || 0,
+      it.image || "",
+      JSON.stringify(it)
+    ];
   });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function syncDocumentsToSheet(ss, docs) {
+  var sheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+  var headers = getDocsHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = docs.map(function(d) {
+    var itemsCount = d.itemsCount || (Array.isArray(d.items) ? d.items.length : 0);
+    return [
+      d.code || d.id || "",
+      d.type || "",
+      d.createdAt || "",
+      d.creator || "",
+      d.warehouseName || "",
+      d.tourName || "",
+      itemsCount,
+      d.status || "Hoàn thành",
+      d.keeperApproved ? "Đã duyệt" : "Chờ duyệt",
+      d.note || "",
+      JSON.stringify(d)
+    ];
+  });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function syncWarehousesToSheet(ss, warehouses) {
+  var sheet = getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+  var headers = getWarehousesHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = warehouses.map(function(w) {
+    return [
+      w.code || w.id || "",
+      w.name || "",
+      w.address || "",
+      w.manager || "",
+      w.isDefault ? "Có" : "Không",
+      w.mapImage || "",
+      JSON.stringify(w)
+    ];
+  });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function syncToursToSheet(ss, tours) {
+  var sheet = getOrCreateSheet(ss, "TOURS", getToursHeaders());
+  var headers = getToursHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = tours.map(function(t) {
+    var propsCount = t.totalItems || (t.props ? t.props.reduce(function(acc, p) { return acc + (Number(p.qty) || 0); }, 0) : 0);
+    return [
+      t.id || "",
+      t.name || "",
+      t.customer || t.location || "",
+      t.startDate || "",
+      t.endDate || "",
+      t.location || "",
+      t.leader ? (t.leader + " (" + (t.phone || "") + ")") : "",
+      t.status || "Đang vận hành",
+      propsCount,
+      JSON.stringify(t)
+    ];
+  });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function syncUsersToSheet(ss, users) {
+  var sheet = getOrCreateSheet(ss, "USERS", getUsersHeaders());
+  var headers = getUsersHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = users.map(function(u) {
+    return [
+      u.id || "",
+      u.name || "",
+      u.phone || "",
+      u.password || u.phone || "",
+      u.role || "",
+      u.roleType || "STAFF",
+      u.isAdmin ? "Có" : "Không",
+      u.avatar || "",
+      u.faceRegistered ? "Đã đăng ký" : "Chưa đăng ký",
+      u.hasLoggedIn ? "Đã đăng nhập" : "Chưa đăng nhập",
+      u.device || "",
+      u.lastLogin || "",
+      JSON.stringify(u)
+    ];
+  });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function syncCombosToSheet(ss, combos) {
+  var sheet = getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+  var headers = getCombosHeaders();
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+
+  var rows = combos.map(function(c) {
+    var count = Array.isArray(c.items) ? c.items.length : 0;
+    return [
+      c.id || "",
+      c.name || "",
+      c.type || "GAME",
+      c.category || "",
+      c.description || "",
+      count,
+      JSON.stringify(c)
+    ];
+  });
+
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function getItemsHeaders() {
+  return ["Mã Đạo Cụ", "Tên Đạo Cụ", "Danh Mục", "Mục Đích Sử Dụng", "Kho Quản Lý", "Vị Trí Kệ", "Đơn Vị Tính", "Tổng Tồn", "Sẵn Sàng", "Đang Đi Tour", "Đang Hỏng", "Đơn Giá (VNĐ)", "URL Ảnh", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getDocsHeaders() {
+  return ["Mã Phiếu", "Loại Phiếu", "Ngày Tạo", "Người Lập Phiếu", "Kho Xuất/Nhập", "Tour/Chương Trình", "Tổng Số Món", "Trạng Thái", "Thủ Kho Duyệt", "Ghi Chú", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getWarehousesHeaders() {
+  return ["Mã Kho", "Tên Kho Bãi", "Địa Chỉ", "Thủ Kho Quản Lý", "Kho Mặc Định", "Ảnh Sơ Đồ", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getToursHeaders() {
+  return ["Mã Tour", "Tên Chương Trình", "Khách Hàng / Đơn Vị", "Ngày Bắt Đầu", "Ngày Kết Thúc", "Địa Điểm Tổ Chức", "Điều Hành Tour", "Trạng Thái", "Tổng Món Đang Giữ", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getUsersHeaders() {
+  return ["Mã Tài Khoản", "Họ Và Tên", "Số Điện Thoại", "Mật Khẩu", "Chức Vụ", "Mã Quyền", "Quản Trị Viên", "Ảnh Đại Diện", "Đã Đăng Ký Khuôn Mặt", "Đã Đăng Nhập", "Thiết Bị", "Đăng Nhập Lần Cuối", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getCombosHeaders() {
+  return ["Mã Combo", "Tên Bộ Game Combo", "Loại", "Danh Mục", "Mô Tả", "Số Món Con", "Dữ Liệu Chi Tiết (JSON)"];
+}
+
+function getSheetDataAsJson(sheet) {
+  if (!sheet) return [];
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow <= 1 || lastCol < 1) return [];
+
+  var data = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var headers = data[0];
+  var result = [];
+
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    var obj = {};
+    var jsonStr = null;
+    for (var j = 0; j < headers.length; j++) {
+      var h = headers[j];
+      if (h) {
+        obj[h] = row[j];
+        if (h === "Dữ Liệu Chi Tiết (JSON)" && row[j]) {
+          jsonStr = String(row[j]).trim();
+        }
+      }
+    }
+    if (jsonStr && jsonStr.startsWith("{") && jsonStr.endsWith("}")) {
+      try {
+        var parsed = JSON.parse(jsonStr);
+        if (parsed && typeof parsed === "object") {
+          result.push(parsed);
+          continue;
+        }
+      } catch(err) {}
+    }
+    result.push(normalizeRowObject(obj));
+  }
+  return result;
+}
+
+function normalizeRowObject(obj) {
+  var res = {};
+  for (var k in obj) {
+    var v = obj[k];
+    if (k === "Mã Đạo Cụ" || k === "Mã Kho" || k === "Mã Tour" || k === "Mã Tài Khoản" || k === "Mã Combo") { res.id = v; res.code = v; }
+    else if (k === "Tên Đạo Cụ" || k === "Tên Kho Bãi" || k === "Tên Chương Trình" || k === "Họ Và Tên" || k === "Tên Bộ Game Combo") res.name = v;
+    else if (k === "Mã Phiếu") { res.code = v; res.id = v; }
+    else if (k === "Danh Mục") res.category = v;
+    else if (k === "Mục Đích Sử Dụng") res.purpose = v;
+    else if (k === "Kho Quản Lý") res.warehouseName = v;
+    else if (k === "Vị Trí Kệ") res.shelfLocation = v;
+    else if (k === "Đơn Vị Tính") res.unit = v;
+    else if (k === "Tổng Tồn") res.total = Number(v) || 0;
+    else if (k === "Sẵn Sàng") res.ready = Number(v) || 0;
+    else if (k === "Đang Đi Tour") res.inUse = Number(v) || 0;
+    else if (k === "Đang Hỏng") res.broken = Number(v) || 0;
+    else if (k === "Đơn Giá (VNĐ)") res.price = Number(v) || 0;
+    else if (k === "URL Ảnh" || k === "Ảnh Đại Diện") res.image = v;
+    else if (k === "Loại Phiếu") res.type = v;
+    else if (k === "Ngày Tạo") res.createdAt = v;
+    else if (k === "Người Lập Phiếu") res.creator = v;
+    else if (k === "Kho Xuất/Nhập") res.warehouseName = v;
+    else if (k === "Tour/Chương Trình") res.tourName = v;
+    else if (k === "Trạng Thái") res.status = v;
+    else if (k === "Thủ Kho Duyệt") res.keeperApproved = (v === "Đã duyệt" || v === true);
+    else if (k === "Ghi Chú" || k === "Mô Tả") res.note = v;
+    else if (k === "Địa Chỉ") res.address = v;
+    else if (k === "Thủ Kho Quản Lý" || k === "Điều Hành Tour") res.manager = v;
+    else if (k === "Số Điện Thoại") res.phone = String(v);
+    else if (k === "Chức Vụ") res.role = v;
+    else if (k === "Quản Trị Viên") res.isAdmin = (v === "Có" || v === true);
+    else res[k] = v;
+  }
+  return res;
+}
+
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    var sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().trim().toUpperCase() === name.toUpperCase()) {
+        sheet = sheets[i];
+        break;
+      }
+    }
+  }
+
+  if (!sheet) {
+    var firstSheet = ss.getSheets()[0];
+    if (firstSheet && (firstSheet.getName() === "Trang tính 1" || firstSheet.getName() === "Sheet1")) {
+      firstSheet.setName(name);
+      sheet = firstSheet;
+    } else {
+      sheet = ss.insertSheet(name);
+    }
+  }
+
+  if (sheet.getLastRow() === 0 && headers && headers.length > 0) {
+    sheet.appendRow(headers);
+    var hRange = sheet.getRange(1, 1, 1, headers.length);
+    hRange.setFontWeight("bold").setBackground("#1e293b").setFontColor("#ffffff");
+  }
+  return sheet;
+}
+
+function responseJson(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(() => {
+      showToast("Đã sao chép toàn bộ mã Google Apps Script vào bộ nhớ tạm!", "success");
+    }).catch(() => {
+      prompt("Sao chép mã Apps Script dưới đây:", code);
+    });
+  } else {
+    prompt("Sao chép mã Apps Script dưới đây:", code);
+  }
 }
 
 // =========================================================================

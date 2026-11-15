@@ -1,0 +1,540 @@
+/**
+ * =========================================================================
+ * GOOGLE APPS SCRIPT CHO HỆ THỐNG QUẢN LÝ ĐẠO CỤ & KHO BÃI ABA
+ * Bảng tính đích: Quản lý đạo cụ Final
+ * ID Bảng tính: 1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0
+ * Đồng bộ dữ liệu thời gian thực 2 chiều (Web App <-> Google Sheets)
+ * =========================================================================
+ */
+
+var SPREADSHEET_ID = "1zuu2b1XtkwFweNQfXJ9_K3oQw_AXsJkuAzeIGXYSms0";
+
+function getSpreadsheet() {
+  try {
+    if (SPREADSHEET_ID && SPREADSHEET_ID.trim() !== "") {
+      return SpreadsheetApp.openById(SPREADSHEET_ID);
+    }
+    return SpreadsheetApp.getActiveSpreadsheet();
+  } catch(e) {
+    return SpreadsheetApp.getActiveSpreadsheet();
+  }
+}
+
+/**
+ * Hàm khởi tạo tất cả các Sheet và Tiêu đề chuẩn (Chạy thủ công 1 lần trong Apps Script nếu cần)
+ */
+function initSpreadsheet() {
+  var ss = getSpreadsheet();
+  getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+  getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+  getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+  getOrCreateSheet(ss, "TOURS", getToursHeaders());
+  getOrCreateSheet(ss, "USERS", getUsersHeaders());
+  getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+  getOrCreateSheet(ss, "LOGS", ["Thời Gian", "Hành Động", "Mã Phiếu / Đối Tượng", "Chi Tiết"]);
+  Logger.log("Đã khởi tạo thành công 7 trang tính chuẩn của ABA Inventory!");
+}
+
+/**
+ * Xử lý GET request: Tải dữ liệu từ Google Sheets về Web App
+ */
+function doGet(e) {
+  try {
+    var ss = getSpreadsheet();
+    var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "getAll";
+
+    if (action === "ping") {
+      return responseJson({
+        status: "success",
+        message: "Kết nối Google Apps Script thành công!",
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    var itemsSheet = getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+    var docsSheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+    var whSheet = getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+    var toursSheet = getOrCreateSheet(ss, "TOURS", getToursHeaders());
+    var usersSheet = getOrCreateSheet(ss, "USERS", getUsersHeaders());
+    var combosSheet = getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+
+    var items = getSheetDataAsJson(itemsSheet);
+    var docs = getSheetDataAsJson(docsSheet);
+    var warehouses = getSheetDataAsJson(whSheet);
+    var tours = getSheetDataAsJson(toursSheet);
+    var users = getSheetDataAsJson(usersSheet);
+    var combos = getSheetDataAsJson(combosSheet);
+
+    return responseJson({
+      status: "success",
+      timestamp: new Date().toISOString(),
+      data: {
+        items: items,
+        documents: docs,
+        warehouses: warehouses,
+        tours: tours,
+        users: users,
+        combos: combos
+      }
+    });
+  } catch(err) {
+    return responseJson({ status: "error", message: err.toString() });
+  }
+}
+
+/**
+ * Xử lý POST request: Ghi nhận và đồng bộ từ Web App lên Google Sheets
+ */
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return responseJson({ status: "error", message: "Không có dữ liệu gửi lên" });
+    }
+
+    var data = JSON.parse(e.postData.contents);
+    var ss = getSpreadsheet();
+    var action = data.action || "SYNC_ALL";
+
+    // 1. Đồng bộ toàn bộ dữ liệu (SYNC_ALL / SAVE_ALL)
+    if (action === "SYNC_ALL" || action === "SAVE_ALL") {
+      if (data.items && Array.isArray(data.items)) {
+        syncItemsToSheet(ss, data.items);
+      }
+      if (data.documents && Array.isArray(data.documents)) {
+        syncDocumentsToSheet(ss, data.documents);
+      }
+      if (data.warehouses && Array.isArray(data.warehouses)) {
+        syncWarehousesToSheet(ss, data.warehouses);
+      }
+      if (data.tours && Array.isArray(data.tours)) {
+        syncToursToSheet(ss, data.tours);
+      }
+      if (data.users && Array.isArray(data.users)) {
+        syncUsersToSheet(ss, data.users);
+      }
+      if (data.combos && Array.isArray(data.combos)) {
+        syncCombosToSheet(ss, data.combos);
+      }
+
+      writeLog(ss, action, "ALL", "Đồng bộ toàn bộ cơ sở dữ liệu thời gian thực");
+      return responseJson({
+        status: "success",
+        message: "Đã đồng bộ thành công toàn bộ dữ liệu lên Google Sheets!",
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // 2. Thêm hoặc cập nhật một phiếu đơn lẻ vào sheet DOCUMENTS
+    if (action === "ADD_DOC" || data.sheet === "DOCUMENTS" || data.payload) {
+      var d = data.payload || data.document;
+      if (d && (d.code || d.id)) {
+        var docSheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+        var itemsCount = d.itemsCount || (Array.isArray(d.items) ? d.items.length : 0);
+        docSheet.appendRow([
+          d.code || d.id || "",
+          d.type || "",
+          d.createdAt || new Date().toLocaleString("vi-VN"),
+          d.creator || "",
+          d.warehouseName || "",
+          d.tourName || "",
+          itemsCount,
+          d.status || "Hoàn thành",
+          d.keeperApproved ? "Đã duyệt" : "Chờ duyệt",
+          d.note || "",
+          JSON.stringify(d)
+        ]);
+        writeLog(ss, action, d.code || d.id, "Lưu phiếu " + (d.code || d.id));
+      }
+    }
+
+    // 3. Cập nhật danh mục đạo cụ đơn lẻ
+    if (data.items && Array.isArray(data.items)) {
+      syncItemsToSheet(ss, data.items);
+    }
+
+    // 4. Cập nhật danh sách kho
+    if (data.warehouses && Array.isArray(data.warehouses)) {
+      syncWarehousesToSheet(ss, data.warehouses);
+    }
+
+    // 5. Cập nhật danh sách Tour
+    if (data.tours && Array.isArray(data.tours)) {
+      syncToursToSheet(ss, data.tours);
+    }
+
+    // 6. Cập nhật danh sách người dùng
+    if (data.users && Array.isArray(data.users)) {
+      syncUsersToSheet(ss, data.users);
+    }
+
+    // 7. Cập nhật combos
+    if (data.combos && Array.isArray(data.combos)) {
+      syncCombosToSheet(ss, data.combos);
+    }
+
+    return responseJson({
+      status: "success",
+      message: "Đã đồng bộ thành công lên Google Sheets thời gian thực!",
+      timestamp: new Date().toISOString()
+    });
+  } catch(err) {
+    return responseJson({ status: "error", message: err.toString() });
+  }
+}
+
+function syncItemsToSheet(ss, items) {
+  var sheet = getOrCreateSheet(ss, "ITEMS", getItemsHeaders());
+  var headers = getItemsHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = items.map(function(it) {
+    var shelfStr = "";
+    if (Array.isArray(it.shelves)) {
+      shelfStr = it.shelves.map(function(s) { 
+        return s.shelf + (s.tier ? (" - Tầng " + s.tier) : "") + ": " + (s.qty || 0); 
+      }).join("; ");
+    } else {
+      shelfStr = it.shelfLocation || "";
+    }
+
+    var ready = Number(it.ready) || 0;
+    var inUse = Number(it.inUse) || 0;
+    var broken = Number(it.broken) || 0;
+    var total = Number(it.total) || (ready + inUse + broken);
+
+    return [
+      it.code || it.id || "",
+      it.name || "",
+      it.category || "",
+      it.purpose || "",
+      it.warehouseName || it.warehouseId || "",
+      shelfStr,
+      it.unit || "",
+      total,
+      ready,
+      inUse,
+      broken,
+      Number(it.price || it.invoiceCost) || 0,
+      it.image || "",
+      JSON.stringify(it)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function syncDocumentsToSheet(ss, docs) {
+  var sheet = getOrCreateSheet(ss, "DOCUMENTS", getDocsHeaders());
+  var headers = getDocsHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = docs.map(function(d) {
+    var itemsCount = d.itemsCount || (Array.isArray(d.items) ? d.items.length : 0);
+    return [
+      d.code || d.id || "",
+      d.type || "",
+      d.createdAt || "",
+      d.creator || "",
+      d.warehouseName || "",
+      d.tourName || "",
+      itemsCount,
+      d.status || "Hoàn thành",
+      d.keeperApproved ? "Đã duyệt" : "Chờ duyệt",
+      d.note || "",
+      JSON.stringify(d)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function syncWarehousesToSheet(ss, warehouses) {
+  var sheet = getOrCreateSheet(ss, "WAREHOUSES", getWarehousesHeaders());
+  var headers = getWarehousesHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = warehouses.map(function(w) {
+    return [
+      w.code || w.id || "",
+      w.name || "",
+      w.address || "",
+      w.manager || "",
+      w.isDefault ? "Có" : "Không",
+      w.mapImage || "",
+      JSON.stringify(w)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function syncToursToSheet(ss, tours) {
+  var sheet = getOrCreateSheet(ss, "TOURS", getToursHeaders());
+  var headers = getToursHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = tours.map(function(t) {
+    var propsCount = t.totalItems || (t.props ? t.props.reduce(function(acc, p) { return acc + (Number(p.qty) || 0); }, 0) : 0);
+    return [
+      t.id || "",
+      t.name || "",
+      t.customer || t.location || "",
+      t.startDate || "",
+      t.endDate || "",
+      t.location || "",
+      t.leader ? (t.leader + " (" + (t.phone || "") + ")") : "",
+      t.status || "Đang vận hành",
+      propsCount,
+      JSON.stringify(t)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function syncUsersToSheet(ss, users) {
+  var sheet = getOrCreateSheet(ss, "USERS", getUsersHeaders());
+  var headers = getUsersHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = users.map(function(u) {
+    return [
+      u.id || "",
+      u.name || "",
+      u.phone || "",
+      u.password || u.phone || "",
+      u.role || "",
+      u.roleType || "STAFF",
+      u.isAdmin ? "Có" : "Không",
+      u.avatar || "",
+      u.faceRegistered ? "Đã đăng ký" : "Chưa đăng ký",
+      u.hasLoggedIn ? "Đã đăng nhập" : "Chưa đăng nhập",
+      u.device || "",
+      u.lastLogin || "",
+      JSON.stringify(u)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function syncCombosToSheet(ss, combos) {
+  var sheet = getOrCreateSheet(ss, "COMBOS", getCombosHeaders());
+  var headers = getCombosHeaders();
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  var rows = combos.map(function(c) {
+    var count = Array.isArray(c.items) ? c.items.length : 0;
+    return [
+      c.id || "",
+      c.name || "",
+      c.type || "GAME",
+      c.category || "",
+      c.description || "",
+      count,
+      JSON.stringify(c)
+    ];
+  });
+
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function getItemsHeaders() {
+  return [
+    "Mã Đạo Cụ", "Tên Đạo Cụ", "Danh Mục", "Mục Đích Sử Dụng", 
+    "Kho Quản Lý", "Vị Trí Kệ", "Đơn Vị Tính", "Tổng Tồn", 
+    "Sẵn Sàng", "Đang Đi Tour", "Đang Hỏng", "Đơn Giá (VNĐ)", "URL Ảnh", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getDocsHeaders() {
+  return [
+    "Mã Phiếu", "Loại Phiếu", "Ngày Tạo", "Người Lập Phiếu", 
+    "Kho Xuất/Nhập", "Tour/Chương Trình", "Tổng Số Món", 
+    "Trạng Thái", "Thủ Kho Duyệt", "Ghi Chú", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getWarehousesHeaders() {
+  return [
+    "Mã Kho", "Tên Kho Bãi", "Địa Chỉ", "Thủ Kho Quản Lý", "Kho Mặc Định", "Ảnh Sơ Đồ", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getToursHeaders() {
+  return [
+    "Mã Tour", "Tên Chương Trình", "Khách Hàng / Đơn Vị", "Ngày Bắt Đầu", "Ngày Kết Thúc", "Địa Điểm Tổ Chức", "Điều Hành Tour", "Trạng Thái", "Tổng Món Đang Giữ", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getUsersHeaders() {
+  return [
+    "Mã Tài Khoản", "Họ Và Tên", "Số Điện Thoại", "Mật Khẩu", 
+    "Chức Vụ", "Mã Quyền", "Quản Trị Viên", "Ảnh Đại Diện", 
+    "Đã Đăng Ký Khuôn Mặt", "Đã Đăng Nhập", "Thiết Bị", "Đăng Nhập Lần Cuối", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getCombosHeaders() {
+  return [
+    "Mã Combo", "Tên Bộ Game Combo", "Loại", "Danh Mục", "Mô Tả", "Số Món Con", "Dữ Liệu Chi Tiết (JSON)"
+  ];
+}
+
+function getSheetDataAsJson(sheet) {
+  if (!sheet) return [];
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow <= 1 || lastCol < 1) return [];
+
+  var data = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var headers = data[0];
+  var result = [];
+
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    var obj = {};
+    var jsonStr = null;
+    for (var j = 0; j < headers.length; j++) {
+      var h = headers[j];
+      if (h) {
+        obj[h] = row[j];
+        if (h === "Dữ Liệu Chi Tiết (JSON)" && row[j]) {
+          jsonStr = String(row[j]).trim();
+        }
+      }
+    }
+    // Nếu có JSON chi tiết, parse trực tiếp để lấy toàn vẹn đối tượng Javascript gốc
+    if (jsonStr && jsonStr.startsWith("{") && jsonStr.endsWith("}")) {
+      try {
+        var parsed = JSON.parse(jsonStr);
+        if (parsed && typeof parsed === "object") {
+          result.push(parsed);
+          continue;
+        }
+      } catch(err) {}
+    }
+    // Nếu không có JSON (nhập tay trực tiếp trên Google Sheet), ánh xạ tiêu đề tiếng Việt sang thuộc tính đối tượng
+    result.push(normalizeRowObject(obj));
+  }
+  return result;
+}
+
+function normalizeRowObject(obj) {
+  var res = {};
+  for (var k in obj) {
+    var v = obj[k];
+    if (k === "Mã Đạo Cụ" || k === "Mã Kho" || k === "Mã Tour" || k === "Mã Tài Khoản" || k === "Mã Combo") { res.id = v; res.code = v; }
+    else if (k === "Tên Đạo Cụ" || k === "Tên Kho Bãi" || k === "Tên Chương Trình" || k === "Họ Và Tên" || k === "Tên Bộ Game Combo") res.name = v;
+    else if (k === "Mã Phiếu") { res.code = v; res.id = v; }
+    else if (k === "Danh Mục") res.category = v;
+    else if (k === "Mục Đích Sử Dụng") res.purpose = v;
+    else if (k === "Kho Quản Lý") res.warehouseName = v;
+    else if (k === "Vị Trí Kệ") res.shelfLocation = v;
+    else if (k === "Đơn Vị Tính") res.unit = v;
+    else if (k === "Tổng Tồn") res.total = Number(v) || 0;
+    else if (k === "Sẵn Sàng") res.ready = Number(v) || 0;
+    else if (k === "Đang Đi Tour") res.inUse = Number(v) || 0;
+    else if (k === "Đang Hỏng") res.broken = Number(v) || 0;
+    else if (k === "Đơn Giá (VNĐ)") res.price = Number(v) || 0;
+    else if (k === "URL Ảnh" || k === "Ảnh Đại Diện") res.image = v;
+    else if (k === "Loại Phiếu") res.type = v;
+    else if (k === "Ngày Tạo") res.createdAt = v;
+    else if (k === "Người Lập Phiếu") res.creator = v;
+    else if (k === "Kho Xuất/Nhập") res.warehouseName = v;
+    else if (k === "Tour/Chương Trình") res.tourName = v;
+    else if (k === "Trạng Thái") res.status = v;
+    else if (k === "Thủ Kho Duyệt") res.keeperApproved = (v === "Đã duyệt" || v === true);
+    else if (k === "Ghi Chú" || k === "Mô Tả") res.note = v;
+    else if (k === "Địa Chỉ") res.address = v;
+    else if (k === "Thủ Kho Quản Lý" || k === "Điều Hành Tour") res.manager = v;
+    else if (k === "Số Điện Thoại") res.phone = String(v);
+    else if (k === "Chức Vụ") res.role = v;
+    else if (k === "Quản Trị Viên") res.isAdmin = (v === "Có" || v === true);
+    else res[k] = v;
+  }
+  return res;
+}
+
+function writeLog(ss, action, target, detail) {
+  try {
+    var logSheet = ss.getSheetByName("LOGS");
+    if (!logSheet) {
+      logSheet = ss.insertSheet("LOGS");
+      logSheet.appendRow(["Thời Gian", "Hành Động", "Mã Phiếu / Đối Tượng", "Chi Tiết"]);
+      logSheet.getRange(1, 1, 1, 4).setFontWeight("bold").setBackground("#1e293b").setFontColor("#ffffff");
+    }
+    logSheet.appendRow([new Date(), action, target || "", detail || ""]);
+  } catch(e) {}
+}
+
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    var sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().trim().toUpperCase() === name.toUpperCase()) {
+        sheet = sheets[i];
+        break;
+      }
+    }
+  }
+
+  if (!sheet) {
+    var firstSheet = ss.getSheets()[0];
+    if (firstSheet && (firstSheet.getName() === "Trang tính 1" || firstSheet.getName() === "Sheet1")) {
+      firstSheet.setName(name);
+      sheet = firstSheet;
+    } else {
+      sheet = ss.insertSheet(name);
+    }
+  }
+
+  if (sheet.getLastRow() === 0 && headers && headers.length > 0) {
+    sheet.appendRow(headers);
+    var hRange = sheet.getRange(1, 1, 1, headers.length);
+    hRange.setFontWeight("bold").setBackground("#1e293b").setFontColor("#ffffff");
+  }
+  return sheet;
+}
+
+function responseJson(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
