@@ -163,17 +163,13 @@ function initState() {
     }
   });
 
-  state.gsheetConfig = loadFromStorage(STORAGE_KEYS.GSHEET_CONFIG, {
-    url: "",
+  // Cấu hình URL Google Apps Script mặc định (dán link /exec vào đây để mọi thiết bị tự động kết nối)
+  const DEFAULT_GSHEET_URL = "https://script.google.com/macros/s/AKfycbwpN4TEj5Ny0cyvNrpvL4s9kvz5uRJh6T8RJy8VAy-Cphwin6yzvH5kUAWUmSllkRRc1w/exec";
+  state.gsheetConfig = {
+    url: DEFAULT_GSHEET_URL,
     isConnected: false,
     lastSync: null
-  });
-
-  // Xóa bỏ link mock cũ nếu có trong localStorage
-  if (state.gsheetConfig && state.gsheetConfig.url && state.gsheetConfig.url.includes("aba_mock")) {
-    state.gsheetConfig.url = "";
-    state.gsheetConfig.isConnected = false;
-  }
+  };
 
   // Sanitize: "Chuẩn bị" slips should never have keeper approval or pending approval notifications
   if (Array.isArray(state.documents)) {
@@ -226,33 +222,12 @@ function saveState(skipCloudSync = false) {
 }
 
 function saveStateLocalOnly() {
-  try {
-    localStorage.setItem(STORAGE_KEYS.WAREHOUSES, JSON.stringify(state.warehouses));
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(state.users));
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(state.currentUser));
-    localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(state.items));
-    localStorage.setItem(STORAGE_KEYS.COMBOS, JSON.stringify(state.combos));
-    localStorage.setItem(STORAGE_KEYS.TOURS, JSON.stringify(state.tours));
-    localStorage.setItem(STORAGE_KEYS.DOCUMENTS, JSON.stringify(state.documents));
-    localStorage.setItem(STORAGE_KEYS.REPAIR_ORDERS, JSON.stringify(state.repairOrders));
-    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(state.notifications));
-    localStorage.setItem(STORAGE_KEYS.FIELD_TRANSFERS, JSON.stringify(state.fieldTransfers));
-    localStorage.setItem(STORAGE_KEYS.PREP_SLIPS, JSON.stringify(state.prepSlips || []));
-    localStorage.setItem(STORAGE_KEYS.POST_CHECK_SLIPS, JSON.stringify(state.postCheckSlips || []));
-    localStorage.setItem(STORAGE_KEYS.GSHEET_CONFIG, JSON.stringify(state.gsheetConfig));
-  } catch (err) {
-    console.warn("Lỗi lưu localStorage:", err);
-  }
+  // Đã vô hiệu hóa localStorage: toàn bộ dữ liệu chỉ lưu trên bộ nhớ phiên và đồng bộ qua Google Sheet
 }
 
 function loadFromStorage(key, defaultValue) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : defaultValue;
-  } catch (e) {
-    console.warn(`Error reading localStorage for key ${key}`, e);
-    return defaultValue;
-  }
+  // Đã vô hiệu hóa localStorage: luôn dùng dữ liệu khởi tạo và cập nhật từ Google Sheet
+  return defaultValue;
 }
 
 function refreshData() {
@@ -9289,7 +9264,6 @@ function verifyAdminPassword() {
 
 function performDirectLogout() {
   state.currentUser = null;
-  localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(null));
 
   // Close all open modals
   const modals = document.querySelectorAll(".modal-overlay, #modal-user-profile, #modal-admin-lock, #modal-admin-user-mgmt, #modal-document-detail");
