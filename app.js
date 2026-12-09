@@ -108,11 +108,11 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function initState() {
-  state.warehouses = loadFromStorage(STORAGE_KEYS.WAREHOUSES, INITIAL_WAREHOUSES);
-  state.users = loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS);
-  state.currentUser = loadFromStorage(STORAGE_KEYS.CURRENT_USER, INITIAL_USERS[0]);
-  state.items = loadFromStorage(STORAGE_KEYS.ITEMS, INITIAL_ITEMS);
-  state.combos = loadFromStorage(STORAGE_KEYS.COMBOS, INITIAL_GAME_COMBOS);
+  state.warehouses = [];
+  state.users = INITIAL_USERS;
+  state.currentUser = INITIAL_USERS[0];
+  state.items = [];
+  state.combos = [];
   // Ensure all combos have type and default toolsets are available
   if (Array.isArray(state.combos)) {
     state.combos.forEach(c => {
@@ -128,7 +128,7 @@ function initState() {
     }
   }
   state.gameCombos = state.combos;
-  state.tours = loadFromStorage(STORAGE_KEYS.TOURS, INITIAL_TOURS);
+  state.tours = [];
   // Ensure receivedAndChecked status on tours
   (state.tours || []).forEach(t => {
     if (t.receivedAndChecked === undefined) {
@@ -143,12 +143,12 @@ function initState() {
     if (!it.purchasePrice) it.purchasePrice = it.invoiceCost || 18500000;
   });
 
-  state.documents = loadFromStorage(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS);
-  state.repairOrders = loadFromStorage(STORAGE_KEYS.REPAIR_ORDERS, INITIAL_REPAIR_ORDERS);
-  state.notifications = loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, typeof INITIAL_NOTIFICATIONS !== "undefined" ? INITIAL_NOTIFICATIONS : []);
-  state.fieldTransfers = loadFromStorage(STORAGE_KEYS.FIELD_TRANSFERS, typeof INITIAL_FIELD_TRANSFERS !== "undefined" ? INITIAL_FIELD_TRANSFERS : []);
-  state.prepSlips = loadFromStorage(STORAGE_KEYS.PREP_SLIPS, typeof INITIAL_PREP_SLIPS !== "undefined" ? INITIAL_PREP_SLIPS : []);
-  state.postCheckSlips = loadFromStorage(STORAGE_KEYS.POST_CHECK_SLIPS, typeof INITIAL_POST_CHECK_SLIPS !== "undefined" ? INITIAL_POST_CHECK_SLIPS : []);
+  state.documents = [];
+  state.repairOrders = [];
+  state.notifications = [];
+  state.fieldTransfers = [];
+  state.prepSlips = [];
+  state.postCheckSlips = [];
   
   // Sanitize prepSlips: ensure slipType is distinguished
   (state.prepSlips || []).forEach(s => {
@@ -192,11 +192,9 @@ function initState() {
   // Initialize Tab 3 Direct Rows with 5 default blank rows (Image 3)
   initTab3DirectRows();
 
-  // Tự động kéo dữ liệu mới nhất từ Google Sheet khi mở Web App nếu đã có cấu hình URL
+  // Tự động kéo dữ liệu mới nhất từ Google Sheet ngay khi mở Web App
   if (state.gsheetConfig && state.gsheetConfig.url && state.gsheetConfig.url.startsWith("https://script.google.com/macros/s/")) {
-    setTimeout(() => {
-      pullFromGSheet(true);
-    }, 1200);
+    pullFromGSheet(true);
   }
 }
 
