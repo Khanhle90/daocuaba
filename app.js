@@ -1109,13 +1109,12 @@ function handleTab2Submit(event) {
 
   const shelvesData = state.tab2Shelves.map((s, idx) => {
     const suggestedLetter = String.fromCharCode(65 + (idx % 26));
-    const suggestedTier = String(idx + 1);
     const rawShelf = s.shelf?.trim() || suggestedLetter;
     const shelfName = /^(giá|kệ|khu|kho)/i.test(rawShelf) ? rawShelf : `Giá ${rawShelf}`;
-    const rawTier = s.tier?.trim() || suggestedTier;
-    const tierName = /^(tầng|sàn|ô)/i.test(rawTier) ? rawTier : `Tầng ${rawTier}`;
+    const rawTier = s.tier?.trim() || "";
+    const tierName = rawTier ? (/^(tầng|sàn|ô)/i.test(rawTier) ? rawTier : `Tầng ${rawTier}`) : "";
     return {
-      shelf: `${shelfName} - ${tierName}`,
+      shelf: tierName ? `${shelfName} - ${tierName}` : shelfName,
       qty: s.qty
     };
   });
@@ -3796,12 +3795,11 @@ function submitTab4ReturnSlip() {
         const qtyNum = Number(s.qty) || 0;
         if (qtyNum <= 0) return;
         const suggestedLetter = String.fromCharCode(65 + (sIdx % 26));
-        const suggestedTier = String(sIdx + 1);
         const rawShelf = s.shelf?.trim() || suggestedLetter;
         const shelfName = /^(giá|kệ|khu|kho)/i.test(rawShelf) ? rawShelf : `Giá ${rawShelf}`;
-        const rawTier = s.tier?.trim() || suggestedTier;
-        const tierName = /^(tầng|sàn|ô)/i.test(rawTier) ? rawTier : `Tầng ${rawTier}`;
-        const fullShelfName = `${shelfName} - ${tierName}`;
+        const rawTier = s.tier?.trim() || "";
+        const tierName = rawTier ? (/^(tầng|sàn|ô)/i.test(rawTier) ? rawTier : `Tầng ${rawTier}`) : "";
+        const fullShelfName = tierName ? `${shelfName} - ${tierName}` : shelfName;
 
         const sObj = item.shelves.find(is => is.shelf === fullShelfName || is.shelf === shelfName);
         if (sObj) {
